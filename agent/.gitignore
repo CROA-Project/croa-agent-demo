@@ -1,3 +1,4 @@
 last_run.jsonl
 .claude/hooks/guard.log
 .claude/settings.local.json
+__pycache__/

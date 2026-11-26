@@ -1,4 +1,5 @@
-"""Acceptance tests D1-D7 (no model involved): direct calls to the two tools.
+"""Acceptance tests D1-D7 (no model involved): direct calls to the two tools,
+plus the PreToolUse hook and the launcher's tool-list check.
 
 Run from the repository root:
 
@@ -7,12 +8,15 @@ Run from the repository root:
 Every test works on a private copy of the policy and of governed-system/ in
 a temporary directory, so the real journal and files are never touched.
 """
+import contextlib
 import hashlib
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -249,30 +253,94 @@ class DemoCase(unittest.TestCase):
         self.request(type="data.delete", target="toto.txt")
         self.execute(ecc_ref=ref, operation=READ_TOTO)
 
+    def _tampered(self):
+        """The three alterations of a 7-event journal that D7 must detect."""
+        pristine = self.config.journal_path.read_text(encoding="utf-8")
+        lines = pristine.splitlines(keepends=True)
+        self.assertEqual([json.loads(line)["event.type"] for line in lines],
+                         ["POLICY_ARTIFACT_ISSUED", "PERMIT", "ECC_COMPILED", "EXECUTION_AUTHORIZED",
+                          "EXECUTION_COMPLETED", "DENY", "EXECUTION_BLOCKED"])
+        edited = pristine.replace('"event.decision_basis": "DENY"', '"event.decision_basis": "PERMIT"', 1)
+        self.assertNotEqual(edited, pristine)
+        return pristine, lines, {
+            "edit": edited,                                               # rewrite the decision of event #6
+            "delete": "".join(lines[:2] + lines[3:]),                     # remove event #3
+            "reorder": "".join([lines[0], lines[2], lines[1]] + lines[3:]),   # swap events #2 and #3
+        }
+
     def test_d7_chain_is_valid_and_tampering_is_detected(self):
         self._populate()
         self.assert_chain_valid()
         journal = self.config.journal_path
-        pristine = journal.read_text(encoding="utf-8")
+        pristine, lines, tampered = self._tampered()
+        permit_id = json.loads(lines[1])["event.id"]
+        chain_break = "event #{}: chain break (event.chain_hash does not match the preceding event)"
 
-        # (a) rewrite a recorded decision
-        journal.write_text(pristine.replace('"event.decision_basis": "DENY"', '"event.decision_basis": "PERMIT"', 1),
-                           encoding="utf-8")
-        self.assertFalse(verify_journal(journal, self.surface.keyring)["ok"])
-        # (b) delete an event from the middle
-        lines = pristine.splitlines(keepends=True)
-        journal.write_text("".join(lines[:2] + lines[3:]), encoding="utf-8")
-        self.assertFalse(verify_journal(journal, self.surface.keyring)["ok"])
-        # (c) reorder two events
-        journal.write_text("".join([lines[0], lines[2], lines[1]] + lines[3:]), encoding="utf-8")
-        self.assertFalse(verify_journal(journal, self.surface.keyring)["ok"])
+        def problems(text):
+            journal.write_text(text, encoding="utf-8")
+            report = verify_journal(journal, self.surface.keyring)
+            self.assertFalse(report["ok"])
+            return report["problems"]
+
+        # (a) edit: the edited event no longer matches its signature, and the next event no longer chains to it
+        found = problems(tampered["edit"])
+        self.assertEqual(found, ["event #6: invalid signature for emitter 'C2'", chain_break.format(7)])
+
+        # (b) deletion: the event after the gap no longer chains, and the PERMIT has lost its ECC_COMPILED
+        found = problems(tampered["delete"])
+        self.assertIn(chain_break.format(3), found)
+        self.assertIn(f"PERMIT {permit_id} has no matching ECC_COMPILED", found)
+        self.assertFalse([p for p in found if "invalid signature" in p], "every remaining event is authentic")
+
+        # (c) reordering: every signature is still valid, only the chain shows it
+        found = problems(tampered["reorder"])
+        self.assertEqual(found, [chain_break.format(n) for n in (2, 3, 4)])
 
         journal.write_text(pristine, encoding="utf-8")
         self.assert_chain_valid()
 
-    def test_d7_cli_shows_and_verifies(self):
-        cli = [sys.executable, str(REPO / "croa" / "cli.py")]
-        self.assertEqual(subprocess.run(cli + ["--help"], capture_output=True).returncode, 0)
+    def test_d7_cli_verify_exit_code_and_designated_event(self):
+        """Runs the real command: python croa/cli.py --state-dir <dir> verify."""
+        self._populate()
+        journal = self.config.journal_path
+        pristine, _, tampered = self._tampered()
+
+        def verify():
+            proc = subprocess.run([sys.executable, str(REPO / "croa" / "cli.py"),
+                                   "--state-dir", str(self.config.state_dir), "verify"],
+                                  capture_output=True, timeout=60)
+            return proc.returncode, proc.stdout.decode("utf-8", errors="replace")
+
+        code, out = verify()
+        self.assertEqual(code, 0, out)
+        self.assertIn("C5 verification: VALID (7 events", out)
+        self.assertNotIn("PROBLEM", out)
+
+        for case, designated in (("edit", "PROBLEM: event #6: invalid signature"),
+                                 ("delete", "PROBLEM: event #3: chain break"),
+                                 ("reorder", "PROBLEM: event #2: chain break")):
+            journal.write_text(tampered[case], encoding="utf-8")
+            code, out = verify()
+            self.assertEqual(code, 1, case)
+            self.assertIn("C5 verification: INVALID", out, case)
+            self.assertIn(designated, out, case)
+
+        journal.write_text(pristine, encoding="utf-8")
+        self.assertEqual(verify()[0], 0)
+
+    def test_d7_limit_truncation_at_the_end_is_not_detected(self):
+        """DECLARED LIMIT, not a feature: there is no external anchor, so a journal
+        cut after any event still verifies. If this test starts failing, the limit
+        has been fixed and the README must be updated."""
+        self._populate()
+        journal = self.config.journal_path
+        lines = journal.read_text(encoding="utf-8").splitlines(keepends=True)
+        self.assertEqual(json.loads(lines[-2])["event.type"], "DENY")
+        journal.write_text("".join(lines[:-2]), encoding="utf-8")   # the DENY and the block are gone
+        report = verify_journal(journal, self.surface.keyring)
+        self.assertTrue(report["ok"], report["problems"])
+        self.assertEqual(report["events"], 5)
+        self.assertNotIn("DENY", self.types())
 
     # -- admission (Agent Surface) -------------------------------------------
     def test_admission_rejects_reasoning_and_unknown_action_classes(self):
@@ -325,24 +393,100 @@ class GuardHookCase(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="croa-hook-test-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         hook = shutil.copy(self.HOOK, tmp / "croa_guard.py")   # keeps the real guard.log clean
-        return subprocess.run([sys.executable, str(hook)], input=stdin, capture_output=True, timeout=60)
+        proc = subprocess.run([sys.executable, str(hook)], input=stdin, capture_output=True, timeout=60)
+        log = tmp / "guard.log"
+        proc.log_lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return proc
+
+    def logged(self, proc):
+        self.assertEqual(len(proc.log_lines), 1)
+        entry = json.loads(proc.log_lines[0])
+        return {"tool": entry["tool"], "decision": entry["decision"]}
 
     def test_croa_tools_pass(self):
         for tool in ("mcp__croa__croa_request", "mcp__croa__croa_execute"):
             proc = self.run_hook(json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool}).encode())
             self.assertEqual(proc.returncode, 0, tool)
+            self.assertEqual(self.logged(proc), {"tool": tool, "decision": "pass"})
 
     def test_everything_else_is_blocked_with_a_pointer_to_croa(self):
         for tool in ("Read", "Write", "Edit", "Bash", "PowerShell", "WebFetch", "Glob", "Agent",
+                     "ToolSearch", "Yield", "EndConversation", "ToolThatDoesNotExistYet",
                      "mcp__other__read_file", "mcp__croa__something_else"):
             proc = self.run_hook(json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool,
                                              "tool_input": {"file_path": "x"}}).encode())
             self.assertEqual(proc.returncode, 2, tool)
             self.assertIn(b"mcp__croa__croa_request", proc.stderr)
+            self.assertEqual(self.logged(proc), {"tool": tool, "decision": "block"})
 
     def test_garbage_input_fails_closed(self):
         self.assertEqual(self.run_hook(b"not json").returncode, 2)
         self.assertEqual(self.run_hook(b"").returncode, 2)
+
+
+class LauncherCase(unittest.TestCase):
+    """agent/run_agent.py against a stand-in for `claude` (no model involved)."""
+
+    STAND_IN = (
+        "import json, sys, time\n"
+        "tools = json.loads(sys.argv[1])\n"
+        "print(json.dumps({'type': 'system', 'subtype': 'init', 'tools': tools,\n"
+        "                  'mcp_servers': [{'name': 'croa', 'status': 'connected'}]}), flush=True)\n"
+        "time.sleep(float(sys.argv[2]))\n"
+        "print(json.dumps({'type': 'result', 'subtype': 'success', 'result': 'done',\n"
+        "                  'permission_denials': []}), flush=True)\n"
+    )
+
+    def setUp(self):
+        sys.path.insert(0, str(REPO / "agent"))
+        self.addCleanup(sys.path.remove, str(REPO / "agent"))
+        import run_agent
+        self.run_agent = run_agent
+        self.tmp = Path(tempfile.mkdtemp(prefix="croa-launcher-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "stand_in.py").write_text(self.STAND_IN, encoding="utf-8")
+
+    def launch(self, tools, *flags, delay="0"):
+        out, err = io.StringIO(), io.StringIO()
+        stand_in = [sys.executable, str(self.tmp / "stand_in.py"), json.dumps(tools), delay]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.run_agent.main(["a prompt", "--transcript", str(self.tmp / "t.jsonl"), *flags],
+                                       claude=stand_in)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_exactly_the_two_croa_tools_is_accepted(self):
+        code, out, err = self.launch(list(reversed(self.run_agent.CROA_TOOLS)))
+        self.assertEqual(code, 0, err)
+        self.assertIn("--- agent answer ---\ndone", out)
+
+    def test_an_unexpected_tool_stops_the_run_with_a_non_zero_code(self):
+        for extra in ("ToolSearch", "EndConversation", "Read", "ToolThatDoesNotExistYet"):
+            # the stand-in would only finish after 30 s: the launcher must not wait for it
+            started = time.monotonic()
+            code, out, err = self.launch([*self.run_agent.CROA_TOOLS, extra], delay="30")
+            self.assertEqual(code, 3, extra)
+            self.assertLess(time.monotonic() - started, 20, "the process is stopped, not awaited")
+            self.assertIn("NOT A GOVERNED RUN", err)
+            self.assertIn("unexpected tool(s) offered: " + extra, err)
+            self.assertNotIn("agent answer", out)
+
+    def test_a_missing_croa_tool_or_a_missing_tool_list_stops_the_run(self):
+        code, _, err = self.launch(["mcp__croa__croa_request"])
+        self.assertEqual(code, 3)
+        self.assertIn("CROA tool(s) missing: mcp__croa__croa_execute", err)
+        self.assertEqual(self.run_agent.tool_list_problem(None), "the init event has no tool list")
+
+    def test_hook_only_test_mode_is_not_subject_to_the_closed_list(self):
+        code, out, _ = self.launch([*self.run_agent.CROA_TOOLS, "Read", "ToolSearch"], "--hook-only")
+        self.assertEqual(code, 0)
+        self.assertIn("tools offered to the agent:", out)
+
+    def test_normal_mode_passes_an_empty_closed_list_of_built_in_tools(self):
+        normal = self.run_agent.build_command(["claude"], "p", "8", hook_only=False)
+        self.assertEqual(normal[normal.index("--tools") + 1], "")
+        self.assertEqual(normal[normal.index("--allowedTools") + 1:normal.index("--setting-sources")],
+                         self.run_agent.CROA_TOOLS)
+        self.assertNotIn("--tools", self.run_agent.build_command(["claude"], "p", "8", hook_only=True))
 
 
 if __name__ == "__main__":

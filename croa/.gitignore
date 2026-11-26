@@ -1,3 +1,5 @@
 # Runtime state of the demo (C5 journal, ECC registry, redemption records).
 state/
 __pycache__/
+# Raw agent transcripts (local paths, session data). Only redacted copies are versioned.
+evidence/final/raw/

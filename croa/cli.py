@@ -5,6 +5,9 @@
     python croa/cli.py journal         show the C5 journal and verify it
     python croa/cli.py journal --json  dump raw events
     python croa/cli.py verify          verify only (exit code 1 on any problem)
+
+    python croa/cli.py --state-dir DIR verify     work on another state folder
+                                       (DIR/c5_journal.jsonl), for example a copy
 """
 from __future__ import annotations
 
@@ -69,6 +72,8 @@ def main(argv=None) -> int:
     except AttributeError:
         pass
     parser = argparse.ArgumentParser(description="CROA demo - operator and auditor commands")
+    parser.add_argument("--state-dir", type=Path, default=None,
+                        help="state folder to use instead of croa/state (the journal is DIR/c5_journal.jsonl)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create state and issue the policy")
     sub.add_parser("policy-issue", help="C1: sign the current policy.toml")
@@ -78,7 +83,7 @@ def main(argv=None) -> int:
     sub.add_parser("verify", help="verify the C5 journal")
     args = parser.parse_args(argv)
 
-    config, keyring = Config(), None
+    config = Config(state_dir=args.state_dir.resolve()) if args.state_dir else Config()
     keyring = Keyring(config.keys_path)
     if args.command in ("init", "policy-issue"):
         try:
