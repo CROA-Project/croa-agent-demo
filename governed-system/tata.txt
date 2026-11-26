@@ -1,0 +1,2 @@
+This is tata.txt, a second fictional demo file.
+It exists in the governed system, but the default policy does not cover it.

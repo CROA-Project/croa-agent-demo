@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/croa_guard.py"],
+            "onFailure": "block",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

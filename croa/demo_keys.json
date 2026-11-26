@@ -1,0 +1,14 @@
+{
+  "_WARNING": "DEMONSTRATION KEYS - PUBLIC, COMMITTED TO THE REPOSITORY, NOT SECRET. They give NO protection against anyone who can read this file. Spec §4.3.3 requires HSM/KMS custody for the C1 key; this demo does not meet that requirement. Never reuse these values.",
+  "algorithm": "HMAC-SHA256",
+  "epoch": "demo-epoch-1",
+  "keys": {
+    "AgentSurface": "demo-key-agent-surface-0000000000000000",
+    "C1": "demo-key-c1-policy-authority-00000000000",
+    "C2": "demo-key-c2-execution-governor-000000000",
+    "C3": "demo-key-c3-path-resolver-00000000000000",
+    "C4": "demo-key-c4-invariant-monitor-0000000000",
+    "C6": "demo-key-c6-execution-firewall-000000000",
+    "C7": "demo-key-c7-contract-compiler-0000000000"
+  }
+}

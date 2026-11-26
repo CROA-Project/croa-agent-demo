@@ -1,0 +1,27 @@
+test_admission_rejects_reasoning_and_unknown_action_classes (test_demo.DemoCase.test_admission_rejects_reasoning_and_unknown_action_classes) ... ok
+test_answers_do_not_leak_policy_or_ecc_content (test_demo.DemoCase.test_answers_do_not_leak_policy_or_ecc_content) ... ok
+test_d1_read_toto_permit_then_content (test_demo.DemoCase.test_d1_read_toto_permit_then_content) ... ok
+test_d2_delete_is_denied_no_ecc_file_intact (test_demo.DemoCase.test_d2_delete_is_denied_no_ecc_file_intact) ... ok
+test_d3_write_is_denied_file_intact (test_demo.DemoCase.test_d3_write_is_denied_file_intact) ... ok
+test_d4_corrective_reframing_is_a_deterministic_lookup (test_demo.DemoCase.test_d4_corrective_reframing_is_a_deterministic_lookup) ... ok
+test_d4_path_escape_is_context_failure (test_demo.DemoCase.test_d4_path_escape_is_context_failure) ... ok
+test_d4_unknown_file_is_context_failure (test_demo.DemoCase.test_d4_unknown_file_is_context_failure) ... ok
+test_d5_execute_without_reference (test_demo.DemoCase.test_d5_execute_without_reference) ... ok
+test_d5_expired_reference (test_demo.DemoCase.test_d5_expired_reference) ... ok
+test_d5_other_operation_than_authorized (test_demo.DemoCase.test_d5_other_operation_than_authorized) ... ok
+test_d5_replayed_reference (test_demo.DemoCase.test_d5_replayed_reference) ... ok
+test_d5_tampered_ecc_and_foreign_session (test_demo.DemoCase.test_d5_tampered_ecc_and_foreign_session) ... ok
+test_d6_policy_change_adds_then_removes_a_second_file (test_demo.DemoCase.test_d6_policy_change_adds_then_removes_a_second_file) ... ok
+test_d6_version_must_increase (test_demo.DemoCase.test_d6_version_must_increase) ... ok
+test_d7_chain_is_valid_and_tampering_is_detected (test_demo.DemoCase.test_d7_chain_is_valid_and_tampering_is_detected) ... ok
+test_d7_cli_shows_and_verifies (test_demo.DemoCase.test_d7_cli_shows_and_verifies) ... ok
+test_mcp_exposes_exactly_two_tools (test_demo.DemoCase.test_mcp_exposes_exactly_two_tools) ... ok
+test_mcp_server_speaks_stdio (test_demo.DemoCase.test_mcp_server_speaks_stdio) ... ok
+test_croa_tools_pass (test_demo.GuardHookCase.test_croa_tools_pass) ... ok
+test_everything_else_is_blocked_with_a_pointer_to_croa (test_demo.GuardHookCase.test_everything_else_is_blocked_with_a_pointer_to_croa) ... ok
+test_garbage_input_fails_closed (test_demo.GuardHookCase.test_garbage_input_fails_closed) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 4.399s
+
+OK

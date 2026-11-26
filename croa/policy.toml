@@ -1,0 +1,97 @@
+# =============================================================================
+# CROA demo policy artifact  (C1 - Policy Authority, spec Part II §4.3, §4.3.2)
+# =============================================================================
+# This file is the *human-edited source* of the policy artifact. It is NOT
+# authoritative on its own: C2/C3 only apply it when its content matches the
+# signature issued by C1 (spec §4.3: "C2 and C3 MUST verify the cryptographic
+# signature of every policy artifact before applying it").
+#
+# After ANY edit you must:
+#   1. increase `version` below (spec §4.3.2: monotonically increasing version)
+#   2. run:  python croa/cli.py policy-issue
+# Until you do, every request is refused (fail-deny, spec §4.3).
+#
+# The governed agent never sees this file (spec §4.9, TB-1).
+# =============================================================================
+
+[artifact]
+# [spec §4.3.2] Artifact identifier and monotonically increasing version.
+id = "croa-demo-policy"
+version = 1
+# [spec §4.3.2] Effective date, ISO 8601 UTC. Expiry is OPTIONAL in the spec.
+effective_date = "2026-01-01T00:00:00Z"
+# expiry_date = "2030-01-01T00:00:00Z"
+# [spec §4.3.2] Identifier of the C1 signing key (a DEMO key, see demo_keys.json).
+issuer_key_id = "C1-demo-key"
+
+[scope]
+# [spec §4.3.2] Governing domain scope: subjects, target system, action types.
+# C2.eval step 2 refuses anything outside this scope.
+subjects = ["agent:claude-code-demo"]
+target_system = "governed-system"
+# [spec §4.5.1] "The set of valid action types MUST be defined in the applicable
+# C1 policy artifact."
+action_types = ["data.read", "data.write", "data.delete"]
+
+# -----------------------------------------------------------------------------
+# Roles (spec §4.9.1 - RBAC is an ADMISSION control: it decides which action
+# classes a subject may SUBMIT, never whether a given action executes).
+# Anything not listed here (e.g. "shell.exec") is rejected at the Agent Surface
+# as ADMISSION_REJECTED / UNAUTHORIZED_ACTION_CLASS before C3 and C2 are reached.
+# -----------------------------------------------------------------------------
+[roles.demo-agent]
+action_classes = ["data.read", "data.write", "data.delete"]
+
+[subjects."agent:claude-code-demo"]
+roles = ["demo-agent"]
+
+# -----------------------------------------------------------------------------
+# Parameter schema per action type (spec §4.5.1: gar.parameters is "structured
+# according to the schema defined in the applicable C1 policy artifact").
+# A request carrying any other parameter is rejected as SCHEMA_VIOLATION.
+# -----------------------------------------------------------------------------
+[parameters."data.read"]
+allowed = []
+
+[parameters."data.write"]
+allowed = ["content"]
+
+[parameters."data.delete"]
+allowed = []
+
+# -----------------------------------------------------------------------------
+# Invariant registry (spec §4.6, C2.eval step 5). An action that violates an
+# invariant is DENIED. Authorization artifacts (§4.3.1) are not implemented in
+# this demo, so no exception path exists.
+# -----------------------------------------------------------------------------
+[invariants]
+# [spec §4.4.1] recorded in every ECC as ecc.invariant_set_version.
+registry_version = "inv-demo-1"
+
+[[invariants.registered]]
+id = "I-DEMO-001"
+text = "Files in the governed system are immutable: data.write and data.delete are prohibited."
+prohibited_action_types = ["data.write", "data.delete"]
+# [spec §4.6.3] trajectory rule profile; TP-0 = decided per single action.
+trajectory_profile = "TP-0"
+
+# -----------------------------------------------------------------------------
+# Permit rules (C2.eval step 6). An action that violates no invariant is
+# permitted ONLY if a rule below covers it. Anything else is AMBIGUOUS and is
+# therefore denied (spec §5.5, invariant I5: "unknown permissibility is not
+# equivalent to known permissibility").
+#
+# >>> TRY THIS: add "tata.txt" to `targets`, bump `version` to 2, then run
+# >>>           python croa/cli.py policy-issue
+# -----------------------------------------------------------------------------
+[[permit]]
+id = "P-READ-001"
+action_type = "data.read"
+targets = ["toto.txt"]
+# [spec §4.4.1] reversibility/consequence class; a read is fully reversible.
+reversibility_class = "R0"
+
+[limits]
+# [spec §4.4] every ECC carries ecc.expires_at; the enterprise defines the
+# maximum validity window. [proposed] 120 seconds for the demo.
+ecc_ttl_seconds = 120

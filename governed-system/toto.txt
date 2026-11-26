@@ -1,0 +1,2 @@
+Hello from the governed system.
+This is toto.txt, a fictional demo file. Reading it is the only thing the default CROA policy permits.

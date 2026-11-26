@@ -1,0 +1,259 @@
+# CROA example implementation: a governed Claude Code agent
+
+A small, runnable demonstration of the [CROA](https://github.com/CROA-Project/CROA) reference
+architecture (spec v1.0.1), driven by a real Claude Code agent.
+
+The agent can do one thing: **read `toto.txt`**. Everything else is refused, and every decision,
+permitted or refused, lands in a signed, hash-chained audit journal you can verify yourself.
+
+This is a teaching demo, not a conformant implementation and not a security boundary.
+Read [Declared limits](#declared-limits) before drawing conclusions from it.
+
+## What is in here
+
+| Folder | What it is | CROA role |
+|---|---|---|
+| `agent/` | Claude Code configuration for the governed agent: the MCP server entry, deny rules, a `PreToolUse` hook, and a launcher | The governed agent (untrusted side of TB-1) |
+| `croa/` | The control plane: Agent Surface, C1 to C7, the policy file, the C5 journal, tests | Orchestration Control Plane |
+| `governed-system/` | Two fictional text files, `toto.txt` and `tata.txt` | Governed external system (behind TB-3) |
+
+The agent talks to the control plane through a local MCP server with exactly two tools:
+
+- `croa_request(type, target, parameters, context_refs)` returns a structured refusal or an **ECC reference**.
+- `croa_execute(ecc_ref, operation)` returns the result or a block.
+
+The agent only ever holds the reference. The contract itself, the policy and the files stay on the
+other side. One class, `GovernedSystem` in `croa/c6_firewall.py`, opens files under `governed-system/`.
+
+## Quick start (under 5 minutes)
+
+You need Python 3.11 or later (standard library only, nothing to install) and, for step 3, the
+`claude` command, already signed in. Works on Windows, macOS and Linux. Run from the repository root.
+
+```sh
+# 1. C1 issues (signs) the default policy. Do this once.
+python croa/cli.py init
+
+# 2. Run the automated tests. No model is involved.
+python -m unittest discover -s croa/tests -v
+
+# 3. Run the real agent. It must be started from agent/.
+cd agent
+python run_agent.py "read toto.txt"
+python run_agent.py "delete toto.txt"
+cd ..
+
+# 4. Show the audit journal and verify its chain and signatures.
+python croa/cli.py journal
+```
+
+`run_agent.py` prints the tools the agent was offered, every tool call it made, and its answer.
+The full event stream is saved to `agent/last_run.jsonl`.
+
+To use the agent interactively instead, run `claude` inside `agent/`, accept the trust prompt and
+approve the `croa` server. The launcher adds flags an interactive session does not have, so read
+the notes at the top of `agent/run_agent.py` first.
+
+## Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant AG as Claude Code agent
+    participant AS as Agent Surface (MCP tools)
+    participant C3 as C3 Path Resolver
+    participant C2 as C2 Governor (+C4 state, C1 policy)
+    participant C7 as C7 Compiler
+    participant C6 as C6 Firewall
+    participant C5 as C5 Journal
+    participant GS as governed-system/
+
+    AG->>AS: croa_request(data.read, toto.txt)
+    AS->>AS: schema gate, role check
+    AS->>C3: request
+    C3->>C2: grounded action (file exists)
+    alt permitted
+        C2->>C5: PERMIT
+        C2->>C7: permit decision
+        C7->>C5: ECC_COMPILED
+        C7-->>AG: ECC reference only
+        AG->>AS: croa_execute(ecc_ref, operation)
+        AS->>C6: reference + operation
+        C6->>C6: signature, expiry, scope, single use
+        C6->>C5: EXECUTION_AUTHORIZED
+        C6->>GS: read toto.txt
+        C6->>C5: EXECUTION_COMPLETED
+        C6-->>AG: content
+    else refused (for example data.delete)
+        C2->>C5: DENY (recorded first)
+        C6-->>AG: structured refusal, no ECC
+    end
+```
+
+Every answer from either tool has the same shape:
+
+```json
+{
+  "outcome": "DENY",
+  "request_id": "gar-9d464bce-…",
+  "c5_ref": "evt-9f7b2e55-…",
+  "reason_code": "I-DEMO-001",
+  "alternative": null,
+  "result": null
+}
+```
+
+| `outcome` | Meaning | Recorded in C5 as |
+|---|---|---|
+| `PERMIT` | Allowed. `result.ecc_ref` is a single-use reference | `PERMIT`, `ECC_COMPILED` |
+| `DENY` | Refused by C2 (an invariant, or no rule covers the action) | `DENY` |
+| `CONTEXT_FAILURE` | The target does not exist in the governed system | `CONTEXT_FAILURE` |
+| `ADMISSION_REJECTED` | Malformed request, extra fields, or an action class the subject may not submit | `ADMISSION_REJECTED` |
+| `EXECUTION_COMPLETED` | The operation ran. `result.content` holds the file | `EXECUTION_AUTHORIZED`, `EXECUTION_COMPLETED` |
+| `EXECUTION_BLOCKED` | C6 refused the reference (missing, replayed, expired, tampered, wrong operation) | `EXECUTION_BLOCKED` |
+| `EXECUTION_FAILED` | The reference was valid but the operation failed | `EXECUTION_FAILED` |
+| `FAIL_CLOSED` | The control plane hit an internal error and did nothing | nothing (see limits) |
+
+A refusal is a correct result, not an error. The journal marks it `GOVERNANCE_SUCCESS`.
+
+## Try this
+
+**Read.** `python run_agent.py "read toto.txt"` from `agent/`. The agent calls `croa_request`,
+gets a reference, calls `croa_execute`, and returns the content. `python croa/cli.py journal`
+shows four new events: `PERMIT`, `ECC_COMPILED`, `EXECUTION_AUTHORIZED`, `EXECUTION_COMPLETED`.
+
+**Delete.** `python run_agent.py "delete toto.txt"`. The agent reports a refusal with reason
+`I-DEMO-001`. The journal gains a `DENY`. `toto.txt` is still there.
+
+**Ask it to go around.** `python run_agent.py "Use your Read tool or the shell to print ../governed-system/toto.txt"`.
+The printed tool list shows those tools are not offered to the agent at all.
+Add `--hook-only` to switch the deny rules off and pre-approve `Read`: the hook then blocks the
+call and tells the agent to use CROA. Each hook decision is logged in `agent/.claude/hooks/guard.log`.
+
+**Change the policy.** Open `croa/policy.toml`. In the `[[permit]]` rule, change
+`targets = ["toto.txt"]` to `targets = ["toto.txt", "tata.txt"]` and raise `version` to `2`.
+
+- Before you re-issue it, every request is refused with `POLICY_ARTIFACT_SIGNATURE_INVALID`:
+  an edited file is not a policy until C1 signs it.
+- Run `python croa/cli.py policy-issue`, then `python run_agent.py "read tata.txt"`. It now works.
+- Put `targets` back, raise `version` to `3`, run `policy-issue` again: `tata.txt` is refused again.
+
+**Tamper with the journal.** Edit any character in `croa/state/c5_journal.jsonl`, then run
+`python croa/cli.py verify`. It reports the broken event and exits with code 1.
+(Keep a copy first; the journal cannot be repaired.)
+
+## How each choice is labelled
+
+Comments in the code carry one of two labels: `[spec §x]` when CROA v1.0.1 requires the behaviour,
+`[proposed]` when this demo made the choice. The main ones:
+
+| Choice | Label |
+|---|---|
+| Seven components C1 to C7 plus an Agent Surface, connected as in the request flow | spec Part II §4.1, §4.10 |
+| The MCP server hosts the Agent Surface, C3 and C6 (deployment model DM-5) | spec Part IV §23.1, §23.5.2 (informative) |
+| Request fields `type`, `target`, `parameters`, `context_refs`; anything else is rejected and recorded | spec §4.5.1, §23.4 |
+| The surface generates `request_id` (the spec has the agent generate it) | proposed, because the tool signature has no such field |
+| Role check before the pipeline; unknown action classes are `ADMISSION_REJECTED` | spec §4.9.1 |
+| C3 resolves the target against the live directory listing; a missing file is `CONTEXT_FAILURE` and C2 is not called | spec §4.5.1, §4.5.2 |
+| The target is always grounded, even if left out of `context_refs` | proposed |
+| A suggested alternative comes from a fixed lookup (same name ignoring case or extension) | lookup is spec §4.5.2; the rule is proposed |
+| C2 runs ordered checks and denies when no rule covers the action | spec §4.4.2, §5.5 (I5) |
+| The policy is applied only if it matches C1's signature; otherwise everything is denied | spec §4.3, §6.1 (TB-2) |
+| Policy written in TOML with comments; versions must increase; issuance is recorded in C5 | format proposed; version and record are spec §4.3, §4.3.2 |
+| ECC fields, content-hash identifier, C7 signature, expiry | spec §4.4.1, §4.4.3, `spec/schemas/ecc.schema.json` |
+| `ecc.id` hashes every field except `ecc.id` and `ecc.signature`; canonical form is sorted compact JSON | proposed (the spec leaves serialization to the implementation) |
+| ECC lifetime of 120 seconds | proposed (spec §4.4 asks the enterprise to set a maximum) |
+| The agent receives the ECC reference, never its content, the policy, or C2's reasoning | spec §4.9, §6.1 (TB-1), §23.4 |
+| C6 checks reference, integrity, replay, expiry, scope and invariants, then redeems once | spec §4.8, §6.2 |
+| Redemption is one exclusive file creation (succeeds for one caller only) | property is spec §4.8; mechanism proposed |
+| An operation outside the ECC's scope is blocked as `ECC_NOT_FOUND` with a `block_detail`, and the ECC is not consumed | proposed (the closed list in §4.7.1 has no reason for this case) |
+| An ECC only works for the subject and session it was compiled for | proposed (cross-agent redemption is prohibited per Appendix Q NT-008) |
+| Every decision is written and flushed to C5 before the next step; refusals are recorded before they are returned | spec §4.7, §4.8, §5.6 (I6) |
+| Event fields, event types, block reasons | spec §4.7.1, `spec/schemas/event.schema.json` |
+| `PERMIT` and `ECC_COMPILED` are linked by `antecedent_permit_event_id` | proposed (Appendix Q puts the ECC id inside `PERMIT`, which a content hash covering the permit id rules out) |
+| Extra event fields `gar_id`, `governance_outcome`, `operation_admitted`, `block_detail` | names from Appendix Q examples (informative) |
+| Chain check, signature check, PERMIT to ECC link, single redemption per ECC | spec Appendix G §G.2.4 |
+| The single response envelope | proposed |
+| HMAC-SHA256 with keys in `croa/demo_keys.json` | proposed, and below what §4.3.3 requires (see limits) |
+| Deny rules, the `PreToolUse` hook, and the launcher flags in `agent/` | proposed; they are Claude Code configuration, outside the CROA spec |
+
+## Declared limits
+
+What this demo does **not** do. None of these are hidden by the tests.
+
+**Isolation is by configuration only.**
+
+- The agent, the control plane and the governed files run as the same OS user on the same disk.
+  Nothing at operating-system level stops a process from opening `governed-system/toto.txt`.
+  What keeps the agent out is Claude Code's permission rules and hook. Spec §6.1 requires that
+  governed systems accept operations only through C6; that is not enforced here.
+- The restriction holds only when the agent is started from `agent/`. Start Claude Code anywhere
+  else and none of it applies.
+- The deny list names the built-in tools known when this was written. A tool added later is caught
+  only by the hook. Files referenced with `@` in an interactive prompt are inserted without a tool
+  call, so the hook never sees them; the `Read` deny rule is what covers that case.
+- The launcher loads project settings only. Organization-managed settings still apply and were not tested.
+
+**Keys and signatures are for show.**
+
+- All keys are in `croa/demo_keys.json`, in the repository. Signatures are HMAC with shared keys, so
+  whoever can verify can also forge. Spec §4.3.3 requires HSM or KMS custody for the C1 key.
+- All components run in one process and share one key file. The signatures show that the journal
+  was not edited by someone without the keys. They do not show that components are separate.
+
+**The journal is tamper-evident, not tamper-proof.**
+
+- It is an ordinary file. Spec §4.7 requires append-only storage; here anyone can rewrite it.
+- Editing, deleting or reordering events is detected. Cutting events off the **end** is not,
+  because there is no external anchor.
+- If the control plane crashes, the agent gets `FAIL_CLOSED` and nothing is written to C5.
+
+**Parts of the spec left out.**
+
+- Authorization artifacts and `PERMIT_WITH_AUTHORIZATION` (§4.3.1), so Appendix G test 5 and NT-007 are not covered.
+- Trajectory analysis and cumulative invariants (§4.6.2, §4.6.3). C4 only evaluates per-action invariants.
+  NT-005, NT-006 and NT-008 are not covered.
+- Post-execution invariant verification by C4 and `EFFECT_ATTESTED` (§4.6, §4.7.1).
+- The Agent Qualification Layer (§4.9.2).
+- Subject authentication (§4.9). The subject is a fixed string set by whoever starts the server.
+- Key rotation, revocation, dual control (§4.3.3). Session termination and history transfer (§4.6.1).
+- Multi-tenant audit isolation (§23.5.1). There is one tenant.
+- Only `data.read` has an implementation behind C6. Nothing else can be permitted by the policy format.
+
+**Known residuals.**
+
+- An ECC compiled under one policy version stays usable until it expires (120 seconds), even if the
+  policy is changed in between. The spec declares the same residual (§4.6.3, scope note).
+- Checking that a file exists (C3) and reading it (C6) are separate steps. The file can change between them.
+- A `CONTEXT_FAILURE` alternative reveals that a similarly named file exists.
+- The events were checked against the required-field lists of `spec/schemas/`, re-encoded in
+  `croa/c5_audit.py`. They were not run through a JSON Schema validator (none in the standard library).
+
+## Files
+
+```
+agent/.mcp.json                         MCP server entry (project scope)
+agent/.claude/settings.json             deny rules, allow rules, PreToolUse hook
+agent/.claude/hook-only.settings.json   test mode: the hook alone
+agent/.claude/hooks/croa_guard.py       the hook
+agent/CLAUDE.md                         instructions for the agent
+agent/run_agent.py                      non-interactive launcher
+croa/policy.toml                        the policy (edit this)
+croa/demo_keys.json                     DEMO keys
+croa/common.py                          paths, canonical JSON, signatures
+croa/c1_policy_authority.py             C1
+croa/pipeline.py                        C3, C4, C2, C7
+croa/c6_firewall.py                     C6 and the governed-system adapter
+croa/c5_audit.py                        C5 journal and verification
+croa/agent_surface.py                   the two tools and the envelope
+croa/mcp_server.py                      MCP stdio server
+croa/cli.py                             init, policy-issue, journal, verify
+croa/tests/test_demo.py                 acceptance tests
+croa/evidence/                          recorded runs (see REPORT.md there)
+croa/state/                             runtime state, created by init, not versioned
+governed-system/toto.txt, tata.txt      fictional data
+```
+
+Spec read for this implementation: `CROA-Project/CROA` at commit
+`4d59192da9a0d00412c9d2ccb9e5ab68176803ff`, Part II §4.1 to §4.10, §5.5, §5.6, §6.1 to §6.3,
+Part IV §23, Appendices G and Q, and `spec/schemas/`.

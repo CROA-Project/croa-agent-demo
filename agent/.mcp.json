@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "croa": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["${CROA_DEMO_ROOT:-..}/croa/mcp_server.py"],
+      "alwaysLoad": true,
+      "env": {
+        "CROA_SUBJECT_ID": "agent:claude-code-demo"
+      }
+    }
+  }
+}

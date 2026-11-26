@@ -1,0 +1,3 @@
+# Runtime state of the demo (C5 journal, ECC registry, redemption records).
+state/
+__pycache__/

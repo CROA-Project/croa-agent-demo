@@ -1,0 +1,60 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "mcp__croa__croa_request",
+      "mcp__croa__croa_execute"
+    ],
+    "deny": [
+      "Read",
+      "Write",
+      "Edit",
+      "NotebookEdit",
+      "Glob",
+      "Grep",
+      "LSP",
+      "Bash",
+      "PowerShell",
+      "Monitor",
+      "REPL",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "Workflow",
+      "Skill",
+      "Artifact",
+      "RemoteTrigger",
+      "SendUserFile",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "ScheduleWakeup",
+      "PushNotification",
+      "SendMessage",
+      "ListAgents",
+      "ReportFindings",
+      "TaskStop",
+      "DesignSync",
+      "EnterWorktree",
+      "ExitWorktree",
+      "ListMcpResourcesTool",
+      "ReadMcpResourceTool"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/croa_guard.py"],
+            "onFailure": "block",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
