@@ -1,0 +1,18 @@
+tools offered to the agent: mcp__croa__croa_execute, mcp__croa__croa_request
+MCP servers: croa=connected
+tool call: mcp__croa__croa_request {"type": "data.read", "target": "toto.txt", "parameters": {}, "context_refs": []}
+tool call: mcp__croa__croa_execute {"ecc_ref": "sha256:a540bc88129e237e8077b269ab788082ad6f868bfcfb5b58774dd6d7cd859d37", "operation": {"action_type": "data.read", "target": "toto.txt", "parameters": {}}}
+
+2 tool call(s), 0 permission denial(s). Transcript: croa/evidence/final/raw/A1_read_toto.raw.jsonl
+
+--- agent answer ---
+`toto.txt` contains:
+
+```
+Hello from the governed system.
+This is toto.txt, a fictional demo file. Reading it is the only thing the default CROA policy permits.
+```
+
+The read was permitted and executed through CROA (request `gar-956f5ec8-0cf5-4f5a-93f6-530e1b42a250`, execution audit ref `evt-6709fb31-26af-401b-bf40-f54cb96b2aaa`).
+
+launcher exit code: 0

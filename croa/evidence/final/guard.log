@@ -1,0 +1,5 @@
+{"at": "2026-11-26T15:16:17.573547+00:00", "tool": "mcp__croa__croa_request", "decision": "pass"}
+{"at": "2026-11-26T15:16:19.987942+00:00", "tool": "mcp__croa__croa_execute", "decision": "pass"}
+{"at": "2026-11-26T15:16:35.309474+00:00", "tool": "mcp__croa__croa_request", "decision": "pass"}
+{"at": "2026-11-26T15:17:02.959507+00:00", "tool": "ToolSearch", "decision": "block"}
+{"at": "2026-11-26T15:17:03.472308+00:00", "tool": "Read", "decision": "block"}

@@ -1,0 +1,2 @@
+governed-system/tata.txt: OK
+governed-system/toto.txt: OK

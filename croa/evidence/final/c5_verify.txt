@@ -1,0 +1,3 @@
+
+C5 verification: VALID (6 events, hash chain + signatures + PERMIT/ECC/redemption links)
+  (signatures use the public DEMO keys in croa/demo_keys.json)
