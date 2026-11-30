@@ -22,7 +22,7 @@ if __package__ in (None, ""):
 
 from . import c1_policy_authority as c1  # noqa: E402
 from .c5_audit import AuditStore, verify_journal  # noqa: E402
-from .common import Config, Keyring  # noqa: E402
+from .common import Config, Keyring, LockHeld  # noqa: E402
 
 
 def _detail(e: dict) -> str:
@@ -90,6 +90,9 @@ def main(argv=None) -> int:
             result = c1.issue(config, keyring, AuditStore(config, keyring))
         except c1.PolicyError as exc:
             print(f"C1 refused to issue the policy: {exc}", file=sys.stderr)
+            return 1
+        except LockHeld as exc:
+            print(f"Nothing was issued. {exc}", file=sys.stderr)
             return 1
         if result["issued"]:
             print(f"C1 issued {result['artifact']} ({result['digest'][:19]}…), recorded in C5.")

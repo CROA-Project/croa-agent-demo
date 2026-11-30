@@ -125,9 +125,35 @@ Every answer from either tool has the same shape:
 | `EXECUTION_COMPLETED` | The operation ran. `result.content` holds the file | `EXECUTION_AUTHORIZED`, `EXECUTION_COMPLETED` |
 | `EXECUTION_BLOCKED` | C6 refused the reference (missing, replayed, expired, tampered, wrong operation) | `EXECUTION_BLOCKED` |
 | `EXECUTION_FAILED` | The reference was valid but the operation failed | `EXECUTION_FAILED` |
-| `FAIL_CLOSED` | The control plane hit an internal error and did nothing | nothing (see limits) |
+| `FAIL_CLOSED` | The control plane hit an internal error and did nothing. With `reason_code` `JOURNAL_LOCK_HELD`, the journal lock is held: see [A journal lock left behind](#a-journal-lock-left-behind) | nothing (see limits) |
 
 A refusal is a correct result, not an error. The journal marks it `GOVERNANCE_SUCCESS`.
+
+### A journal lock left behind
+
+Every write to the journal is made while holding `croa/state/c5_journal.lock`. The file holds the
+PID of the process that created it, the host name and the creation time. It normally exists for a
+few milliseconds. If a control-plane process is killed inside that window, the file stays.
+
+- If the PID in the file no longer exists on this machine, the next call removes the lock by itself
+  and carries on. Nothing to do.
+- Otherwise nothing is removed, and every call answers `FAIL_CLOSED` with `reason_code`
+  `JOURNAL_LOCK_HELD` and a `result.message` naming the lock file, its PID and its age. The server
+  prints the full path on its error output; `python croa/cli.py init` and `policy-issue` print the
+  same and exit with code 1. This is what you get when the PID is still running (a live holder is
+  waited for up to 10 seconds first), when the PID was given to another program in the meantime,
+  when the file was written on another host, or when it holds no PID (a lock left by an earlier
+  version of this demo; refused after 1 second).
+
+Manual recovery, for the second case:
+
+1. Read the message, or the file itself: `croa/state/c5_journal.lock` is one line of JSON.
+2. Check what that PID is: `tasklist /FI "PID eq <pid>"` on Windows, `ps -p <pid>` on macOS and Linux.
+   If it is a running `mcp_server.py` or `cli.py`, close that Claude Code session or let it finish
+   rather than deleting anything.
+3. Once no CROA process is running, delete `croa/state/c5_journal.lock`.
+4. Run `python croa/cli.py verify`. A process killed while writing can leave a cut last line in
+   `c5_journal.jsonl`; `verify` reports it as a problem and nothing repairs it automatically.
 
 ## Try this
 
@@ -241,6 +267,12 @@ What this demo does **not** do. None of these are hidden by the tests.
   because there is no external anchor. `test_d7_limit_truncation_at_the_end_is_not_detected` shows it:
   a journal that has lost its last two events, a refusal among them, still verifies as valid.
 - If the control plane crashes, the agent gets `FAIL_CLOSED` and nothing is written to C5.
+- The journal lock is a plain file, not an operating-system lock. A lock whose PID is proven dead is
+  removed automatically; "proven" means the operating system reports no process with that PID on the
+  same host. A PID reused by another program looks alive, so that lock stays until someone deletes it
+  by hand (see [A journal lock left behind](#a-journal-lock-left-behind)). Two processes that find the
+  same dead lock at the same instant are kept apart by a move-and-compare step that narrows the race
+  without closing it. Anyone who can write to `croa/state/` can delete or forge the lock.
 - Policy rollback is detected only as far as the journal is intact. Restoring an older `policy.toml`
   with its signature file is refused (`test_d6_rollback`). Restoring them **and** cutting the journal
   back to the matching `POLICY_ARTIFACT_ISSUED` event is not detected: it is the truncation limit above,
