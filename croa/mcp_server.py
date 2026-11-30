@@ -18,7 +18,7 @@ if __package__ in (None, ""):
     __package__ = "croa"
 
 from .agent_surface import AgentSurface  # noqa: E402
-from .common import DEFAULT_SUBJECT  # noqa: E402
+from .common import DEFAULT_SUBJECT, LockHeld  # noqa: E402
 
 SERVER_INFO = {"name": "croa", "version": "0.1.0-demo"}
 
@@ -106,6 +106,15 @@ def handle(surface: AgentSurface, message: dict) -> dict | None:
                 return {"jsonrpc": "2.0", "id": msg_id,
                         "error": {"code": -32602, "message": f"Unknown tool: {name}"}}
             is_error = False   # a refusal is a governance success, not a tool error
+        except LockHeld as exc:
+            # Fail closed, and say why: the C5 journal lock is held, so no event
+            # can be recorded [spec §5.6 I6]. The operator gets the full path on
+            # stderr; the agent gets the file name, the PID and the age.
+            print(f"croa: {exc}", file=sys.stderr)
+            payload = {"outcome": "FAIL_CLOSED", "request_id": None, "c5_ref": None,
+                       "reason_code": "JOURNAL_LOCK_HELD", "alternative": None,
+                       "result": {"message": exc.public_message}}
+            is_error = True
         except Exception as exc:  # noqa: BLE001
             # Fail closed [spec §5.6 I6: "If the event cannot be durably recorded,
             # the transition MUST NOT proceed"]. No internals are disclosed.
