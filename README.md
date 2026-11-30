@@ -34,7 +34,9 @@ other side. One class, `GovernedSystem` in `croa/c6_firewall.py`, opens files un
 ## Quick start (under 5 minutes)
 
 You need Python 3.11 or later (standard library only, nothing to install) and, for step 3, the
-`claude` command, already signed in. Works on Windows, macOS and Linux. Run from the repository root.
+`claude` command, already signed in. Run from the repository root. Where the interpreter is called
+`python3` (most macOS and Linux installs), type `python3` wherever a command below says `python`;
+see [Which Python](#which-python) for what was and was not tested.
 
 ```sh
 # 1. C1 issues (signs) the default policy. Do this once.
@@ -55,7 +57,8 @@ python croa/cli.py journal
 
 `run_agent.py` prints the tools the agent was offered, every tool call it made, and its answer.
 If the agent is offered anything other than the two CROA tools, the launcher stops the agent and exits
-with code 3 ("NOT A GOVERNED RUN"). The full event stream is saved to `agent/last_run.jsonl`. That file
+with code 3 ("NOT A GOVERNED RUN"). If the MCP server cannot start, it says why and exits with code 4
+before starting the agent. The full event stream is saved to `agent/last_run.jsonl`. That file
 holds local paths and session data; run `python croa/tools/redact_transcript.py agent/last_run.jsonl out.jsonl`
 before you share it.
 
@@ -66,6 +69,29 @@ On Windows, `.gitattributes` keeps `governed-system/*.txt` byte-for-byte as comm
 To use the agent interactively instead, run `claude` inside `agent/`, accept the trust prompt and
 approve the `croa` server. The launcher adds flags an interactive session does not have, so read
 the notes at the top of `agent/run_agent.py` first.
+
+### Which Python
+
+`agent/.mcp.json` (the MCP server) and `agent/.claude/settings.json` (the hook) both start the command
+`python`. `run_agent.py` starts Claude Code with a `PATH` on which `python` is the interpreter running
+the launcher: on Windows the folder of that `python.exe`, on macOS and Linux a one-line shim named
+`python` in a temporary folder when the interpreter has another name such as `python3`. So
+`python3 run_agent.py "read toto.txt"` is enough on a machine with no `python`.
+
+Before starting the agent, the launcher starts the MCP server itself, the way `.mcp.json` describes it,
+and asks for its tool list. If that fails it prints `CROA MCP SERVER CANNOT START:` followed by the
+cause (the command that was not found, or the server's exit code and error output) and exits with
+code 4; the agent is not started. If the server answers the launcher but Claude Code still reports it
+as not connected, the exit code stays 3 and the message adds the status Claude Code reported and the
+error output of the agent process.
+
+Tested on Windows 11 with Python 3.14 only. The macOS and Linux path (the shim) has a test,
+`test_python3_only_interpreter_gets_a_python_shim`, that is skipped on Windows: **it has not been run**.
+No real agent run was made with this change on any system.
+
+An interactive session does not go through the launcher, so it still needs a `python` command on
+`PATH`. Where there is none, create and activate a virtual environment first
+(`python3 -m venv .venv`, then `. .venv/bin/activate`): it provides `python`.
 
 ## Sequence
 
@@ -320,6 +346,9 @@ croa/agent_surface.py                   the two tools and the envelope
 croa/mcp_server.py                      MCP stdio server
 croa/cli.py                             init, policy-issue, journal, verify (--state-dir for a copy)
 croa/tests/test_demo.py                 acceptance tests, hook tests, launcher tests
+croa/tests/test_journal_lock.py         the journal lock when it is left behind
+croa/tests/test_interpreter.py          which Python the agent's server and hook run under; MCP start-up check
+croa/evidence-review-fixes/             test output for three review findings fixed after the final evidence
 croa/tools/redact_transcript.py         removes local and account data from a transcript
 croa/evidence/final/                    current evidence: start with REPORT-final.md
 croa/evidence/                          first build, kept as history (REPORT.md, REDACTION.md)
