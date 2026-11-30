@@ -152,6 +152,10 @@ Each hook decision is logged in `agent/.claude/hooks/guard.log`.
   an edited file is not a policy until C1 signs it.
 - Run `python croa/cli.py policy-issue`, then `python run_agent.py "read tata.txt"`. It now works.
 - Put `targets` back, raise `version` to `3`, run `policy-issue` again: `tata.txt` is refused again.
+- Keep a copy of `croa/policy.toml` and `croa/state/c1_policy_signature.json` as they were at version 2
+  and put both back after version 3 was issued. The pair is authentic, yet every request is refused with
+  `POLICY_ARTIFACT_NOT_LATEST_ISSUED`: the C5 journal says version 3 was issued last. `policy-issue`
+  refuses it as well. To get out, restore the version 3 file and run `policy-issue`, or issue a version 4.
 
 **Tamper with the journal.** Work on a copy: copy `croa/state/` to another folder, edit any character
 inside an event in the copy's `c5_journal.jsonl`, then run `python croa/cli.py --state-dir <that folder> verify`.
@@ -176,6 +180,7 @@ Comments in the code carry one of two labels: `[spec §x]` when CROA v1.0.1 requ
 | C2 runs ordered checks and denies when no rule covers the action | spec §4.4.2, §5.5 (I5) |
 | The policy is applied only if it matches C1's signature; otherwise everything is denied | spec §4.3, §6.1 (TB-2) |
 | Policy written in TOML with comments; versions must increase; issuance is recorded in C5 | format proposed; version and record are spec §4.3, §4.3.2 |
+| The policy is applied only if it is also the artifact (identifier, version, digest) of the latest `POLICY_ARTIFACT_ISSUED` event in C5, so an older signed policy put back on disk is refused | proposed (the spec asks for monotonic versions, §4.3.2, not for this mechanism) |
 | ECC fields, content-hash identifier, C7 signature, expiry | spec §4.4.1, §4.4.3, `spec/schemas/ecc.schema.json` |
 | `ecc.id` hashes every field except `ecc.id` and `ecc.signature`; canonical form is sorted compact JSON | proposed (the spec leaves serialization to the implementation) |
 | ECC lifetime of 120 seconds | proposed (spec §4.4 asks the enterprise to set a maximum) |
@@ -236,6 +241,11 @@ What this demo does **not** do. None of these are hidden by the tests.
   because there is no external anchor. `test_d7_limit_truncation_at_the_end_is_not_detected` shows it:
   a journal that has lost its last two events, a refusal among them, still verifies as valid.
 - If the control plane crashes, the agent gets `FAIL_CLOSED` and nothing is written to C5.
+- Policy rollback is detected only as far as the journal is intact. Restoring an older `policy.toml`
+  with its signature file is refused (`test_d6_rollback`). Restoring them **and** cutting the journal
+  back to the matching `POLICY_ARTIFACT_ISSUED` event is not detected: it is the truncation limit above,
+  and replacing the whole `croa/state/` folder with an older copy is the same case. The check also
+  relies on the C1 key, which is public in this demo.
 
 **Parts of the spec left out.**
 
