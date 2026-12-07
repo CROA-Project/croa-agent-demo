@@ -1,0 +1,9 @@
+test_d6_policy_change_adds_then_removes_a_second_file (test_demo.DemoCase.test_d6_policy_change_adds_then_removes_a_second_file) ... ok
+test_d6_rollback (test_demo.DemoCase.test_d6_rollback)
+Putting back an older policy.toml together with the signature C1 gave it ... ok
+test_d6_version_must_increase (test_demo.DemoCase.test_d6_version_must_increase) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.658s
+
+OK

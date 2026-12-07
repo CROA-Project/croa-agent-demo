@@ -241,6 +241,50 @@ class DemoCase(unittest.TestCase):
         self.assertEqual(self.types().count("POLICY_ARTIFACT_ISSUED"), 3)
         self.assert_chain_valid()
 
+    def test_d6_rollback(self):
+        """Putting back an older policy.toml together with the signature C1 gave it
+        is refused: the pair is authentic, but it is not the last one C5 saw issued."""
+        read_tata = dict(type="data.read", target="tata.txt", parameters={}, context_refs=[])
+        read_toto = dict(type="data.read", target="toto.txt", parameters={}, context_refs=[])
+        wide, narrow = 'targets = ["toto.txt", "tata.txt"]', 'targets = ["toto.txt"]'
+
+        self.set_policy(narrow, wide, version=2)                    # v2 allows tata.txt
+        self.assertTrue(self.issue()["issued"])
+        self.assertEqual(self.request(**read_tata)["outcome"], "PERMIT")
+        old_policy = self.config.policy_path.read_bytes()
+        old_signature = self.config.policy_signature_path.read_bytes()
+
+        self.set_policy(wide, narrow, version=3)                    # v3 withdraws it
+        self.assertTrue(self.issue()["issued"])
+        self.assertEqual(self.request(**read_tata)["outcome"], "DENY")
+
+        self.config.policy_path.write_bytes(old_policy)             # the rollback: v2 and its signature
+        self.config.policy_signature_path.write_bytes(old_signature)
+        compiled = len(list(self.config.ecc_dir.iterdir()))
+        for wanted in (read_tata, read_toto):                       # fail closed: nothing is permitted
+            out = self.request(**wanted)
+            self.assertEqual((out["outcome"], out["reason_code"]),
+                             ("DENY", "POLICY_ARTIFACT_NOT_LATEST_ISSUED"), wanted["target"])
+            self.assertEqual(self.events(out["request_id"])[0]["event.policy_artifact_id"], "none-verified")
+        self.assertEqual(len(list(self.config.ecc_dir.iterdir())), compiled, "no ECC compiled")
+
+        # C1 does not call the rolled-back file "unchanged", and the old content
+        # cannot be re-issued under a version C5 has already seen
+        with self.assertRaises(c1.PolicyError):
+            self.issue()
+        self.set_policy(wide, wide, version=3)
+        with self.assertRaises(c1.PolicyError):
+            self.issue()
+        self.assertEqual(self.types().count("POLICY_ARTIFACT_ISSUED"), 3, "the refusals issued nothing")
+
+        # recovery is a new issuance above the last version C5 recorded
+        self.set_policy(wide, narrow, version=4)
+        self.assertTrue(self.issue()["issued"])
+        self.assertEqual(self.request(**read_toto)["outcome"], "PERMIT")
+        self.assertEqual(self.request(**read_tata)["outcome"], "DENY")
+        self.assertEqual(self.types().count("POLICY_ARTIFACT_ISSUED"), 4)
+        self.assert_chain_valid()
+
     def test_d6_version_must_increase(self):
         self.set_policy('targets = ["toto.txt"]', 'targets = ["toto.txt", "tata.txt"]', version=1)
         with self.assertRaises(c1.PolicyError):

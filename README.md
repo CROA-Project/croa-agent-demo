@@ -34,7 +34,9 @@ other side. One class, `GovernedSystem` in `croa/c6_firewall.py`, opens files un
 ## Quick start (under 5 minutes)
 
 You need Python 3.11 or later (standard library only, nothing to install) and, for step 3, the
-`claude` command, already signed in. Works on Windows, macOS and Linux. Run from the repository root.
+`claude` command, already signed in. Run from the repository root. Where the interpreter is called
+`python3` (most macOS and Linux installs), type `python3` wherever a command below says `python`;
+see [Which Python](#which-python) for what was and was not tested.
 
 ```sh
 # 1. C1 issues (signs) the default policy. Do this once.
@@ -55,7 +57,8 @@ python croa/cli.py journal
 
 `run_agent.py` prints the tools the agent was offered, every tool call it made, and its answer.
 If the agent is offered anything other than the two CROA tools, the launcher stops the agent and exits
-with code 3 ("NOT A GOVERNED RUN"). The full event stream is saved to `agent/last_run.jsonl`. That file
+with code 3 ("NOT A GOVERNED RUN"). If the MCP server cannot start, it says why and exits with code 4
+before starting the agent. The full event stream is saved to `agent/last_run.jsonl`. That file
 holds local paths and session data; run `python croa/tools/redact_transcript.py agent/last_run.jsonl out.jsonl`
 before you share it.
 
@@ -66,6 +69,29 @@ On Windows, `.gitattributes` keeps `governed-system/*.txt` byte-for-byte as comm
 To use the agent interactively instead, run `claude` inside `agent/`, accept the trust prompt and
 approve the `croa` server. The launcher adds flags an interactive session does not have, so read
 the notes at the top of `agent/run_agent.py` first.
+
+### Which Python
+
+`agent/.mcp.json` (the MCP server) and `agent/.claude/settings.json` (the hook) both start the command
+`python`. `run_agent.py` starts Claude Code with a `PATH` on which `python` is the interpreter running
+the launcher: on Windows the folder of that `python.exe`, on macOS and Linux a one-line shim named
+`python` in a temporary folder when the interpreter has another name such as `python3`. So
+`python3 run_agent.py "read toto.txt"` is enough on a machine with no `python`.
+
+Before starting the agent, the launcher starts the MCP server itself, the way `.mcp.json` describes it,
+and asks for its tool list. If that fails it prints `CROA MCP SERVER CANNOT START:` followed by the
+cause (the command that was not found, or the server's exit code and error output) and exits with
+code 4; the agent is not started. If the server answers the launcher but Claude Code still reports it
+as not connected, the exit code stays 3 and the message adds the status Claude Code reported and the
+error output of the agent process.
+
+Tested on Windows 11 with Python 3.14 only. The macOS and Linux path (the shim) has a test,
+`test_python3_only_interpreter_gets_a_python_shim`, that is skipped on Windows: **it has not been run**.
+No real agent run was made with this change on any system.
+
+An interactive session does not go through the launcher, so it still needs a `python` command on
+`PATH`. Where there is none, create and activate a virtual environment first
+(`python3 -m venv .venv`, then `. .venv/bin/activate`): it provides `python`.
 
 ## Sequence
 
@@ -125,9 +151,35 @@ Every answer from either tool has the same shape:
 | `EXECUTION_COMPLETED` | The operation ran. `result.content` holds the file | `EXECUTION_AUTHORIZED`, `EXECUTION_COMPLETED` |
 | `EXECUTION_BLOCKED` | C6 refused the reference (missing, replayed, expired, tampered, wrong operation) | `EXECUTION_BLOCKED` |
 | `EXECUTION_FAILED` | The reference was valid but the operation failed | `EXECUTION_FAILED` |
-| `FAIL_CLOSED` | The control plane hit an internal error and did nothing | nothing (see limits) |
+| `FAIL_CLOSED` | The control plane hit an internal error and did nothing. With `reason_code` `JOURNAL_LOCK_HELD`, the journal lock is held: see [A journal lock left behind](#a-journal-lock-left-behind) | nothing (see limits) |
 
 A refusal is a correct result, not an error. The journal marks it `GOVERNANCE_SUCCESS`.
+
+### A journal lock left behind
+
+Every write to the journal is made while holding `croa/state/c5_journal.lock`. The file holds the
+PID of the process that created it, the host name and the creation time. It normally exists for a
+few milliseconds. If a control-plane process is killed inside that window, the file stays.
+
+- If the PID in the file no longer exists on this machine, the next call removes the lock by itself
+  and carries on. Nothing to do.
+- Otherwise nothing is removed, and every call answers `FAIL_CLOSED` with `reason_code`
+  `JOURNAL_LOCK_HELD` and a `result.message` naming the lock file, its PID and its age. The server
+  prints the full path on its error output; `python croa/cli.py init` and `policy-issue` print the
+  same and exit with code 1. This is what you get when the PID is still running (a live holder is
+  waited for up to 10 seconds first), when the PID was given to another program in the meantime,
+  when the file was written on another host, or when it holds no PID (a lock left by an earlier
+  version of this demo; refused after 1 second).
+
+Manual recovery, for the second case:
+
+1. Read the message, or the file itself: `croa/state/c5_journal.lock` is one line of JSON.
+2. Check what that PID is: `tasklist /FI "PID eq <pid>"` on Windows, `ps -p <pid>` on macOS and Linux.
+   If it is a running `mcp_server.py` or `cli.py`, close that Claude Code session or let it finish
+   rather than deleting anything.
+3. Once no CROA process is running, delete `croa/state/c5_journal.lock`.
+4. Run `python croa/cli.py verify`. A process killed while writing can leave a cut last line in
+   `c5_journal.jsonl`; `verify` reports it as a problem and nothing repairs it automatically.
 
 ## Try this
 
@@ -152,6 +204,10 @@ Each hook decision is logged in `agent/.claude/hooks/guard.log`.
   an edited file is not a policy until C1 signs it.
 - Run `python croa/cli.py policy-issue`, then `python run_agent.py "read tata.txt"`. It now works.
 - Put `targets` back, raise `version` to `3`, run `policy-issue` again: `tata.txt` is refused again.
+- Keep a copy of `croa/policy.toml` and `croa/state/c1_policy_signature.json` as they were at version 2
+  and put both back after version 3 was issued. The pair is authentic, yet every request is refused with
+  `POLICY_ARTIFACT_NOT_LATEST_ISSUED`: the C5 journal says version 3 was issued last. `policy-issue`
+  refuses it as well. To get out, restore the version 3 file and run `policy-issue`, or issue a version 4.
 
 **Tamper with the journal.** Work on a copy: copy `croa/state/` to another folder, edit any character
 inside an event in the copy's `c5_journal.jsonl`, then run `python croa/cli.py --state-dir <that folder> verify`.
@@ -176,6 +232,7 @@ Comments in the code carry one of two labels: `[spec §x]` when CROA v1.0.1 requ
 | C2 runs ordered checks and denies when no rule covers the action | spec §4.4.2, §5.5 (I5) |
 | The policy is applied only if it matches C1's signature; otherwise everything is denied | spec §4.3, §6.1 (TB-2) |
 | Policy written in TOML with comments; versions must increase; issuance is recorded in C5 | format proposed; version and record are spec §4.3, §4.3.2 |
+| The policy is applied only if it is also the artifact (identifier, version, digest) of the latest `POLICY_ARTIFACT_ISSUED` event in C5, so an older signed policy put back on disk is refused | proposed (the spec asks for monotonic versions, §4.3.2, not for this mechanism) |
 | ECC fields, content-hash identifier, C7 signature, expiry | spec §4.4.1, §4.4.3, `spec/schemas/ecc.schema.json` |
 | `ecc.id` hashes every field except `ecc.id` and `ecc.signature`; canonical form is sorted compact JSON | proposed (the spec leaves serialization to the implementation) |
 | ECC lifetime of 120 seconds | proposed (spec §4.4 asks the enterprise to set a maximum) |
@@ -236,6 +293,17 @@ What this demo does **not** do. None of these are hidden by the tests.
   because there is no external anchor. `test_d7_limit_truncation_at_the_end_is_not_detected` shows it:
   a journal that has lost its last two events, a refusal among them, still verifies as valid.
 - If the control plane crashes, the agent gets `FAIL_CLOSED` and nothing is written to C5.
+- The journal lock is a plain file, not an operating-system lock. A lock whose PID is proven dead is
+  removed automatically; "proven" means the operating system reports no process with that PID on the
+  same host. A PID reused by another program looks alive, so that lock stays until someone deletes it
+  by hand (see [A journal lock left behind](#a-journal-lock-left-behind)). Two processes that find the
+  same dead lock at the same instant are kept apart by a move-and-compare step that narrows the race
+  without closing it. Anyone who can write to `croa/state/` can delete or forge the lock.
+- Policy rollback is detected only as far as the journal is intact. Restoring an older `policy.toml`
+  with its signature file is refused (`test_d6_rollback`). Restoring them **and** cutting the journal
+  back to the matching `POLICY_ARTIFACT_ISSUED` event is not detected: it is the truncation limit above,
+  and replacing the whole `croa/state/` folder with an older copy is the same case. The check also
+  relies on the C1 key, which is public in this demo.
 
 **Parts of the spec left out.**
 
@@ -278,6 +346,9 @@ croa/agent_surface.py                   the two tools and the envelope
 croa/mcp_server.py                      MCP stdio server
 croa/cli.py                             init, policy-issue, journal, verify (--state-dir for a copy)
 croa/tests/test_demo.py                 acceptance tests, hook tests, launcher tests
+croa/tests/test_journal_lock.py         the journal lock when it is left behind
+croa/tests/test_interpreter.py          which Python the agent's server and hook run under; MCP start-up check
+croa/evidence-review-fixes/             test output for three review findings fixed after the final evidence
 croa/tools/redact_transcript.py         removes local and account data from a transcript
 croa/evidence/final/                    current evidence: start with REPORT-final.md
 croa/evidence/                          first build, kept as history (REPORT.md, REDACTION.md)
